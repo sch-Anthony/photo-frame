@@ -153,6 +153,14 @@ export default function Home() {
     document.documentElement.requestFullscreen?.().catch(() => {});
   }
 
+  // 화면을 2초 이상 길게 누르면 편집 모드로 복귀
+  const hold = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const holdStart = () => {
+    clearTimeout(hold.current);
+    hold.current = setTimeout(exit, 2000);
+  };
+  const holdEnd = () => clearTimeout(hold.current);
+
   // 전시 모드 종료
   function exit() {
     setShow(false);
@@ -162,18 +170,18 @@ export default function Home() {
   // 전시 모드 화면
   if (show && photos.length > 0) {
     const p = photos[index % photos.length];
-    const arrow = "absolute top-1/2 z-10 -translate-y-1/2 border-2 border-black bg-white px-4 py-6 text-2xl font-bold text-black transition-opacity hover:bg-black hover:text-white hover:outline hover:outline-2 hover:outline-white ";
+    const arrow = "absolute top-1/2 z-10 -translate-y-1/2 border-2 border-white/25 bg-black/35 px-4 py-6 text-2xl font-bold text-white/45 transition-opacity hover:bg-black hover:text-white ";
     const vis = ui ? "opacity-100" : "pointer-events-none opacity-0";
     return (
-      <div className={"fixed inset-0 overflow-hidden bg-black " + (ui ? "" : "cursor-none")} onClick={exit}>
+      <div className={"fixed inset-0 overflow-hidden bg-black " + (ui ? "" : "cursor-none")} onPointerDown={holdStart} onPointerUp={holdEnd} onPointerLeave={holdEnd} onPointerCancel={holdEnd} onContextMenu={(e) => e.preventDefault()}>
         {prev && step > 0 && <Slide key={"o" + step} photo={prev} anim={dir > 0 ? "slide-out-left" : "slide-out-right"} />}
         <Slide key={"i" + step} photo={p} anim={step > 0 ? (dir > 0 ? "slide-in-right" : "slide-in-left") : ""} />
         {photos.length > 1 && (
           <>
-            <button className={arrow + "left-4 " + vis} aria-label="이전" onClick={(e) => { e.stopPropagation(); go(-1); }}>
+            <button className={arrow + "left-4 " + vis} aria-label="이전" onPointerDown={(e) => e.stopPropagation()} onClick={() => go(-1)}>
               &lt;
             </button>
-            <button className={arrow + "right-4 " + vis} aria-label="다음" onClick={(e) => { e.stopPropagation(); go(1); }}>
+            <button className={arrow + "right-4 " + vis} aria-label="다음" onPointerDown={(e) => e.stopPropagation()} onClick={() => go(1)}>
               &gt;
             </button>
           </>
