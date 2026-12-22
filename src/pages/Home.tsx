@@ -1,44 +1,133 @@
-// _base 첫 화면 견본: 소유자 설정(공지·영업시간)을 읽어 보여 주고, 문의를 서버에 저장한다. 새 템플릿은 통째로 바꾼다.
-import { useState, type FormEvent } from "react";
-import { content, settings } from "../content";
-import { api } from "../lib/api";
-import { usePublicSettings } from "../lib/data";
-import { describeSetting } from "../lib/settings";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
+
+type Photo = { id: number; blob: Blob; url: string };
+
+const INTERVAL = 20000;
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open("frame", 1);
+    req.onupgradeneeded = () => req.result.createObjectStore("photos", { keyPath: "id", autoIncrement: true });
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function dbAll(): Promise<{ id: number; blob: Blob }[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const r = db.transaction("photos").objectStore("photos").getAll();
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+
+async function dbAdd(blob: Blob): Promise<number> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const r = db.transaction("photos", "readwrite").objectStore("photos").add({ blob });
+    r.onsuccess = () => resolve(r.result as number);
+    r.onerror = () => reject(r.error);
+  });
+}
+
+async function dbDelete(id: number) {
+  const db = await openDb();
+  return new Promise<void>((resolve, reject) => {
+    const t = db.transaction("photos", "readwrite");
+    t.objectStore("photos").delete(id);
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+  });
+}
 
 export default function Home() {
-  const s = usePublicSettings(settings);
-  const [sent, setSent] = useState<{ code?: string; error?: string; busy?: boolean }>({});
-  async function submit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const form = e.currentTarget;
-    setSent({ busy: true });
-    try {
-      const r = await api<{ code: string }>("/api/inquiries", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(form))) });
-      form.reset();
-      setSent({ code: r.code });
-    } catch (err) { setSent({ error: (err as Error).message }); }
+  const [photos, setPhotos] = useState<Photo[]>([]);
+  const [show, setShow] = useState(false);
+  const [index, setIndex] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    dbAll().then((rows) => setPhotos(rows.map((r) => ({ ...r, url: URL.createObjectURL(r.blob) }))));
+  }, []);
+
+  useEffect(() => {
+    if (!show || photos.length < 2) return;
+    const t = setInterval(() => setIndex((i) => (i + 1) % photos.length), INTERVAL);
+    return () => clearInterval(t);
+  }, [show, photos.length]);
+
+  useEffect(() => {
+    if (!show) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && exit();
+    const onFs = () => !document.fullscreenElement && setShow(false);
+    window.addEventListener("keydown", onKey);
+    document.addEventListener("fullscreenchange", onFs);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.removeEventListener("fullscreenchange", onFs);
+    };
+  }, [show]);
+
+  async function onFiles(e: ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []).filter((f) => f.type.startsWith("image/"));
+    e.target.value = "";
+    const added: Photo[] = [];
+    for (const f of files) {
+      const id = await dbAdd(f);
+      added.push({ id, blob: f, url: URL.createObjectURL(f) });
+    }
+    setPhotos((p) => [...p, ...added]);
   }
+
+  async function remove(p: Photo) {
+    await dbDelete(p.id);
+    URL.revokeObjectURL(p.url);
+    setPhotos((list) => list.filter((x) => x.id !== p.id));
+  }
+
+  function enter() {
+    setIndex(0);
+    setShow(true);
+    document.documentElement.requestFullscreen?.().catch(() => {});
+  }
+
+  function exit() {
+    setShow(false);
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }
+
+  if (show && photos.length > 0) {
+    const p = photos[index % photos.length];
+    return (
+      <div className="fixed inset-0 cursor-none overflow-hidden bg-black" onClick={exit}>
+        <img src={p.url} alt="" className="absolute inset-0 h-full w-full scale-125 object-cover blur-3xl" />
+        <img src={p.url} alt="" className="absolute inset-0 h-full w-full object-contain" />
+      </div>
+    );
+  }
+
   return (
-    <main className="mx-auto grid max-w-xl gap-8 px-gutter py-12">
-      {s.notice && <p className="rounded-control bg-ground-2 px-4 py-2 text-step--1" role="note">{s.notice}</p>}
-      <header>
-        <h1 className="font-display text-step-4 font-semibold leading-heading tracking-heading">{content.title}</h1>
-        <p className="mt-2 text-ink-2">
-          {describeSetting(settings.hours, s.hours)} · {describeSetting(settings.closed, s.closed)} 휴무
-          {!s.open && " · 지금은 온라인 접수를 잠시 멈췄어요"}
-        </p>
-      </header>
-      {sent.code ? (
-        <p className="rounded-card border border-ok/30 bg-ok/10 p-5" role="status">문의를 보냈어요. 접수 번호 <b className="font-mono">{sent.code}</b></p>
-      ) : (
-        <form onSubmit={submit} className="grid gap-4">
-          <label className="grid gap-1.5"><span className="font-medium">이름</span><input name="name" required autoComplete="name" className="px-3" /></label>
-          <label className="grid gap-1.5"><span className="font-medium">연락처</span><input name="contact" required placeholder="010-0000-0000" className="px-3" /></label>
-          <label className="grid gap-1.5"><span className="font-medium">문의 내용</span><textarea name="message" required rows={4} className="px-3 py-2" /></label>
-          {sent.error && <p className="text-step--1 text-danger" role="alert">{sent.error}</p>}
-          <button disabled={sent.busy || !s.open} className="h-control rounded-control bg-accent font-medium text-on-accent hover:opacity-90 disabled:opacity-50">{sent.busy ? "보내는 중…" : "문의 보내기"}</button>
-        </form>
-      )}
+    <main className="min-h-screen bg-white p-6 text-black" style={{ fontFamily: "inherit" }}>
+      <div className="flex gap-3">
+        <button className="border-2 border-black bg-white px-5 py-3 font-bold text-black hover:bg-black hover:text-white" onClick={() => input.current?.click()}>
+          +
+        </button>
+        <button className="border-2 border-black bg-black px-5 py-3 font-bold text-white disabled:opacity-30" disabled={photos.length === 0} onClick={enter}>
+          보기
+        </button>
+        <input ref={input} type="file" accept="image/*" multiple hidden onChange={onFiles} />
+      </div>
+      <ul className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {photos.map((p) => (
+          <li key={p.id} className="relative border-2 border-black">
+            <img src={p.url} alt="" className="aspect-square w-full object-cover" />
+            <button className="absolute right-0 top-0 border-b-2 border-l-2 border-black bg-white px-3 py-1 font-bold text-black hover:bg-black hover:text-white" onClick={() => remove(p)} aria-label="삭제">
+              삭제
+            </button>
+          </li>
+        ))}
+      </ul>
     </main>
   );
 }
