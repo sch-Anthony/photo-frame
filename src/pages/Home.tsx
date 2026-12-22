@@ -2,8 +2,10 @@ import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
 type Photo = { id: number; blob: Blob; url: string };
 
+// 넘김 간격(ms)
 const INTERVAL = 20000;
 
+// 저장소 열기
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open("frame", 1);
@@ -13,6 +15,7 @@ function openDb(): Promise<IDBDatabase> {
   });
 }
 
+// 사진 전체 읽기
 async function dbAll(): Promise<{ id: number; blob: Blob }[]> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
@@ -22,6 +25,7 @@ async function dbAll(): Promise<{ id: number; blob: Blob }[]> {
   });
 }
 
+// 사진 저장
 async function dbAdd(blob: Blob): Promise<number> {
   const db = await openDb();
   return new Promise((resolve, reject) => {
@@ -31,6 +35,7 @@ async function dbAdd(blob: Blob): Promise<number> {
   });
 }
 
+// 사진 삭제
 async function dbDelete(id: number) {
   const db = await openDb();
   return new Promise<void>((resolve, reject) => {
@@ -47,16 +52,19 @@ export default function Home() {
   const [index, setIndex] = useState(0);
   const input = useRef<HTMLInputElement>(null);
 
+  // 저장된 사진 불러오기
   useEffect(() => {
     dbAll().then((rows) => setPhotos(rows.map((r) => ({ ...r, url: URL.createObjectURL(r.blob) }))));
   }, []);
 
+  // 자동 넘김
   useEffect(() => {
     if (!show || photos.length < 2) return;
     const t = setInterval(() => setIndex((i) => (i + 1) % photos.length), INTERVAL);
     return () => clearInterval(t);
   }, [show, photos.length]);
 
+  // Esc·전체화면 해제 시 편집 모드 복귀
   useEffect(() => {
     if (!show) return;
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && exit();
@@ -69,6 +77,7 @@ export default function Home() {
     };
   }, [show]);
 
+  // 사진 업로드
   async function onFiles(e: ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []).filter((f) => f.type.startsWith("image/"));
     e.target.value = "";
@@ -80,23 +89,27 @@ export default function Home() {
     setPhotos((p) => [...p, ...added]);
   }
 
+  // 사진 삭제
   async function remove(p: Photo) {
     await dbDelete(p.id);
     URL.revokeObjectURL(p.url);
     setPhotos((list) => list.filter((x) => x.id !== p.id));
   }
 
+  // 전시 모드 진입
   function enter() {
     setIndex(0);
     setShow(true);
     document.documentElement.requestFullscreen?.().catch(() => {});
   }
 
+  // 전시 모드 종료
   function exit() {
     setShow(false);
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
 
+  // 전시 모드 화면: 블러 배경 + 원본 비율 사진
   if (show && photos.length > 0) {
     const p = photos[index % photos.length];
     return (
@@ -107,6 +120,7 @@ export default function Home() {
     );
   }
 
+  // 편집 모드 화면
   return (
     <main className="min-h-screen bg-white p-6 text-black" style={{ fontFamily: "inherit" }}>
       <div className="flex gap-3">
