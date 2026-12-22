@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 
 type Photo = { id: number; blob: Blob; url: string };
 
@@ -46,11 +46,37 @@ async function dbDelete(id: number) {
   });
 }
 
+// 한 장의 전시 화면: 블러 배경 + 원본 비율 사진
+function Slide({ photo, anim }: { photo: Photo; anim: string }) {
+  return (
+    <div className={"absolute inset-0 " + anim}>
+      <img src={photo.url} alt="" className="absolute inset-0 h-full w-full scale-125 object-cover blur-3xl" />
+      <img src={photo.url} alt="" className="absolute inset-0 h-full w-full object-contain" />
+    </div>
+  );
+}
+
 export default function Home() {
   const [photos, setPhotos] = useState<Photo[]>([]);
   const [show, setShow] = useState(false);
   const [index, setIndex] = useState(0);
+  const [prev, setPrev] = useState<Photo | null>(null);
+  const [dir, setDir] = useState(1);
+  const [step, setStep] = useState(0);
+  const [ui, setUi] = useState(true);
   const input = useRef<HTMLInputElement>(null);
+
+  // 수동·자동 넘김 (d: 1 다음, -1 이전)
+  const go = useCallback(
+    (d: number) => {
+      if (photos.length < 2) return;
+      setPrev(photos[index % photos.length]);
+      setDir(d);
+      setIndex((index + d + photos.length) % photos.length);
+      setStep((n) => n + 1);
+    },
+    [photos, index],
+  );
 
   // 저장된 사진 불러오기
   useEffect(() => {
@@ -60,14 +86,37 @@ export default function Home() {
   // 자동 넘김
   useEffect(() => {
     if (!show || photos.length < 2) return;
-    const t = setInterval(() => setIndex((i) => (i + 1) % photos.length), INTERVAL);
-    return () => clearInterval(t);
-  }, [show, photos.length]);
+    const t = setTimeout(() => go(1), INTERVAL);
+    return () => clearTimeout(t);
+  }, [show, photos.length, step, go]);
+
+  // 화살표 표시: 움직임이 있을 때만 3초간
+  useEffect(() => {
+    if (!show) return;
+    let t: ReturnType<typeof setTimeout>;
+    const wake = () => {
+      setUi(true);
+      clearTimeout(t);
+      t = setTimeout(() => setUi(false), 3000);
+    };
+    wake();
+    window.addEventListener("pointermove", wake);
+    window.addEventListener("pointerdown", wake);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener("pointermove", wake);
+      window.removeEventListener("pointerdown", wake);
+    };
+  }, [show]);
 
   // Esc·전체화면 해제 시 편집 모드 복귀
   useEffect(() => {
     if (!show) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && exit();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") exit();
+      if (e.key === "ArrowRight") go(1);
+      if (e.key === "ArrowLeft") go(-1);
+    };
     const onFs = () => !document.fullscreenElement && setShow(false);
     window.addEventListener("keydown", onKey);
     document.addEventListener("fullscreenchange", onFs);
@@ -75,7 +124,7 @@ export default function Home() {
       window.removeEventListener("keydown", onKey);
       document.removeEventListener("fullscreenchange", onFs);
     };
-  }, [show]);
+  }, [show, go]);
 
   // 사진 업로드
   async function onFiles(e: ChangeEvent<HTMLInputElement>) {
@@ -99,6 +148,7 @@ export default function Home() {
   // 전시 모드 진입
   function enter() {
     setIndex(0);
+    setPrev(null);
     setShow(true);
     document.documentElement.requestFullscreen?.().catch(() => {});
   }
@@ -109,13 +159,25 @@ export default function Home() {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
   }
 
-  // 전시 모드 화면: 블러 배경 + 원본 비율 사진
+  // 전시 모드 화면
   if (show && photos.length > 0) {
     const p = photos[index % photos.length];
+    const arrow = "absolute top-1/2 z-10 -translate-y-1/2 border-2 border-black bg-white px-4 py-6 text-2xl font-bold text-black transition-opacity hover:bg-black hover:text-white hover:outline hover:outline-2 hover:outline-white ";
+    const vis = ui ? "opacity-100" : "pointer-events-none opacity-0";
     return (
-      <div className="fixed inset-0 cursor-none overflow-hidden bg-black" onClick={exit}>
-        <img src={p.url} alt="" className="absolute inset-0 h-full w-full scale-125 object-cover blur-3xl" />
-        <img src={p.url} alt="" className="absolute inset-0 h-full w-full object-contain" />
+      <div className={"fixed inset-0 overflow-hidden bg-black " + (ui ? "" : "cursor-none")} onClick={exit}>
+        {prev && step > 0 && <Slide key={"o" + step} photo={prev} anim={dir > 0 ? "slide-out-left" : "slide-out-right"} />}
+        <Slide key={"i" + step} photo={p} anim={step > 0 ? (dir > 0 ? "slide-in-right" : "slide-in-left") : ""} />
+        {photos.length > 1 && (
+          <>
+            <button className={arrow + "left-4 " + vis} aria-label="이전" onClick={(e) => { e.stopPropagation(); go(-1); }}>
+              &lt;
+            </button>
+            <button className={arrow + "right-4 " + vis} aria-label="다음" onClick={(e) => { e.stopPropagation(); go(1); }}>
+              &gt;
+            </button>
+          </>
+        )}
       </div>
     );
   }
